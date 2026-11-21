@@ -769,10 +769,13 @@ function Report({ advances, people, onDelete, onUpdate, user, onPrint, onPrintCa
     mode: a => a.mode, purpose: a => a.purpose || '', amount: a => Number(a.amount || 0)
   });
   const total = list.reduce((s, a) => s + Number(a.amount), 0);
-  const exportCSV = () => {
+   const exportCSV = () => {
     const esc = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-    const rows = [['EA No', 'Date', 'Employee', 'Type', 'Mode', 'Purpose', 'Amount (Rs)'],
-      ...sorted.map(a => { const p = people.find(x => x.id === a.person_id); return [a.ed_no, a.entry_date, p?.name || 'Unknown', p?.type || '—', a.mode, a.purpose, a.amount]; })]
+    const rows = [['Employee', 'ID', 'Date', 'REF', 'Amount (Rs)'],
+      ...sorted.map(a => {
+        const p = people.find(x => x.id === a.person_id);
+        return [p?.name || 'Unknown', '', a.entry_date, a.ed_no, a.amount];
+      })]
       .map(r => r.map(esc).join(',')).join('\r\n');
     const url = URL.createObjectURL(new Blob([rows], { type: 'text/csv' }));
     const a = document.createElement('a'); a.href = url; a.download = 'abbasi-advance-report.csv'; a.click(); URL.revokeObjectURL(url);
