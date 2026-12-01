@@ -28,6 +28,10 @@ const fmtDate = iso => {
 const monthLabel = m => new Date(m + '-01T00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 const edNo = n => 'EA-' + String(n).padStart(3, '0');
 const uid = () => Date.now() + Math.floor(Math.random() * 999);
+const fmtSD = iso => { if (!iso) return '—'; const d = new Date(iso + 'T00:00'); return d.toLocaleDateString('en-GB', { month: 'short' }) + '-' + String(d.getDate()).padStart(2, '0'); };
+const fmtDateTime = iso => { if (!iso) return '—'; const d = new Date(iso); return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); };
+const daysLeft = due => Math.round((new Date(due + 'T00:00') - new Date(today() + 'T00:00')) / 86400000);
+const dueColor = due => { const l = daysLeft(due); return l <= 3 ? 'red' : l <= 7 ? 'yellow' : 'green'; };
 
 /* ============ sortable table hook ============ */
 function useSort(defaultKey = '', defaultDir = '') {
@@ -63,7 +67,6 @@ function useSort(defaultKey = '', defaultDir = '') {
   return { sortKey, sortDir, toggle, apply, Th };
 }
 
-/* Visit reports retain earlier columns as primary sort keys. */
 function useMultiSort() {
   const [sorts, setSorts] = useState([]);
   const toggle = key => setSorts(current => {
@@ -90,7 +93,7 @@ function useMultiSort() {
     return <th style={{ textAlign: align || 'left', whiteSpace: 'nowrap' }}>
       <button type="button" onClick={() => toggle(k)} style={{ font: 'inherit', color: 'inherit', border: 0, background: 'none', padding: 0, cursor: 'pointer' }}
         title="Click to sort ascending, descending, then remove. Earlier columns keep priority.">
-        {children}<span style={{ marginLeft: 5, opacity: index < 0 ? 0.3 : 1, fontSize: 11 }}>
+        {children} <span style={{ marginLeft: 5, opacity: index < 0 ? 0.3 : 1, fontSize: 11 }}>
           {index < 0 ? '⇅' : (sorts[index].dir === 'asc' ? '▲' : '▼') + (index + 1)}
         </span>
       </button>
@@ -124,17 +127,19 @@ const I = {
   logout: <svg width="18" height="18" viewBox="0 0 24 24" {...S}><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>,
   menu: <svg width="18" height="18" viewBox="0 0 24 24" {...S}><path d="M4 7h16M4 12h16M4 17h16"/></svg>,
   wallet: <svg width="19" height="19" viewBox="0 0 24 24" {...S}><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/></svg>,
+  card: <svg width="19" height="19" viewBox="0 0 24 24" {...S}><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 13h6M7 17h4"/></svg>,
 };
 
 /* ============ data fetch ============ */
 async function fetchAll() {
-  const [peopleRes, advancesRes, freightsRes, visitsRes, expRes, catRes] = await Promise.all([
+  const [peopleRes, advancesRes, freightsRes, visitsRes, expRes, catRes, ciRes] = await Promise.all([
     supabase.from('people').select('*').order('id'),
     supabase.from('advances').select('*').order('id'),
     supabase.from('freights').select('*').order('id'),
     supabase.from('visits').select('*, visit_entries(*)').order('id'),
     supabase.from('expenses').select('*').order('id'),
     supabase.from('expense_categories').select('*').order('name'),
+    supabase.from('customer_infos').select('*').order('id'),
   ]);
   return {
     people: peopleRes.data || [],
@@ -142,7 +147,8 @@ async function fetchAll() {
     freights: freightsRes.data || [],
     visits: visitsRes.data || [],
     expenses: expRes.data || [],
-    categories: catRes.data || []
+    categories: catRes.data || [],
+    infos: ciRes.data || []
   };
 }
 
@@ -188,9 +194,9 @@ function LoginPage({ onLogin }) {
           <h2 className="disp">Sign in to your account</h2>
           {error && <div className="err">{error}</div>}
           <div className="field"><label>Email</label>
-            <input type="email" value={email} onChange={e => setEmail(e.target.value)} required autoFocus placeholder="Enter Email" /></div>
+            <input type="email" value={email} onChange={e => setEmail(e.target.value)} required autoFocus placeholder="Enter Email" autoComplete="off" spellCheck={false} /></div>
           <div className="field"><label>Password</label>
-            <input type="password" value={password} onChange={e => setPassword(e.target.value)} required placeholder="Password" /></div>
+            <input type="password" value={password} onChange={e => setPassword(e.target.value)} required placeholder="Password" autoComplete="new-password" /></div>
           <button className="btn primary" type="submit" disabled={loading} style={{ width: '100%', justifyContent: 'center' }}>
             {loading ? 'Signing in…' : 'Sign In'}
           </button>
@@ -207,18 +213,18 @@ function canView(user, view) {
     dashboard: 'can_view_dashboard', entry: 'can_view_advance', report: 'can_view_advance',
     empMonthly: 'can_view_advance', freight: 'can_view_freight', ledger: 'can_view_ledger',
     visit: 'can_view_visit', visitReports: 'can_view_visit', people: 'can_view_people',
-    userManagement: 'is_admin', expense: 'can_view_expense'
+    userManagement: 'is_admin', expense: 'can_view_expense', custInfo: 'can_view_custinfo'
   };
   return user[map[view]] !== false;
 }
 function canEdit(user, type) {
   if (user.is_admin) return true;
-  const map = { advance: 'can_edit_advance', freight: 'can_edit_freight', visit: 'can_edit_visit', people: 'can_edit_people', expense: 'can_edit_expense' };
+  const map = { advance: 'can_edit_advance', freight: 'can_edit_freight', visit: 'can_edit_visit', people: 'can_edit_people', expense: 'can_edit_expense', custinfo: 'can_edit_custinfo' };
   return user[map[type]] !== false;
 }
 function canDelete(user, type) {
   if (user.is_admin) return true;
-  const map = { advance: 'can_delete_advance', freight: 'can_delete_freight', visit: 'can_delete_visit', people: 'can_delete_people', expense: 'can_delete_expense' };
+  const map = { advance: 'can_delete_advance', freight: 'can_delete_freight', visit: 'can_delete_visit', people: 'can_delete_people', expense: 'can_delete_expense', custinfo: 'can_delete_custinfo' };
   return user[map[type]] !== false;
 }
 
@@ -341,6 +347,7 @@ function UserManagement({ user }) {
                     {u.can_view_reports && <span className="perm-tag">Reports</span>}
                     {u.can_view_dashboard && <span className="perm-tag">Dashboard</span>}
                     {u.can_view_expense && <span className="perm-tag">Expenses</span>}
+                    {u.can_view_custinfo && <span className="perm-tag">Customer Info</span>}
                   </>
                 )}
               </div>
@@ -422,6 +429,10 @@ function EditProfileModal({ profile, onSave, onClose }) {
                   <label><input type="checkbox" checked={f.can_view_expense} onChange={e => set('can_view_expense', e.target.checked)} /> View</label>
                   <label><input type="checkbox" checked={f.can_edit_expense} onChange={e => set('can_edit_expense', e.target.checked)} /> Edit</label>
                   <label><input type="checkbox" checked={f.can_delete_expense} onChange={e => set('can_delete_expense', e.target.checked)} /> Delete</label></div>
+                <div><h4>Customer Info</h4>
+                  <label><input type="checkbox" checked={f.can_view_custinfo} onChange={e => set('can_view_custinfo', e.target.checked)} /> View</label>
+                  <label><input type="checkbox" checked={f.can_edit_custinfo} onChange={e => set('can_edit_custinfo', e.target.checked)} /> Edit</label>
+                  <label><input type="checkbox" checked={f.can_delete_custinfo} onChange={e => set('can_delete_custinfo', e.target.checked)} /> Delete</label></div>
                 <div><h4>Reports</h4>
                   <label><input type="checkbox" checked={f.can_view_reports} onChange={e => set('can_view_reports', e.target.checked)} /> View</label></div>
                 <div><h4>Dashboard</h4>
@@ -440,7 +451,7 @@ function EditProfileModal({ profile, onSave, onClose }) {
 }
 
 /* ============ SIDEBAR & TOPBAR ============ */
-function Sidebar({ view, setView, people, advances, freights, user, onLogout, open, onClose }) {
+function Sidebar({ view, setView, people, advances, freights, infos, user, onLogout, open, onClose }) {
   const secs = [
     { label: 'Overview', items: [{ k: 'dashboard', label: 'Dashboard', ico: I.dash }] },
     { label: 'Salary Advance', items: [
@@ -454,6 +465,7 @@ function Sidebar({ view, setView, people, advances, freights, user, onLogout, op
     { label: 'Field Visits', items: [
       { k: 'visit', label: 'Daily Visit Entry', ico: I.pin },
       { k: 'visitReports', label: 'Visit Reports', ico: I.bike }] },
+    { label: 'Customer Accounts', items: [{ k: 'custInfo', label: 'Customer Information', ico: I.card, n: infos.filter(x => !x.cleared).length }] },
     { label: 'Directory', items: [{ k: 'people', label: 'People Register', ico: I.users, n: people.length }] },
   ];
   if (user.is_admin) secs.push({ label: 'Admin', items: [{ k: 'userManagement', label: 'User Management', ico: I.users }] });
@@ -503,6 +515,7 @@ function Topbar({ view, setView, user, onMenu }) {
     expense: ['Accounts', 'Expense Detail', 'Daily expenses, types and filtered reports'],
     visit: ['Field Visits', 'Daily Visit Entry', 'Bike run (KM) with each customer stop logged underneath'],
     visitReports: ['Field Visits', 'Visit & Bike Run Reports', 'Daily contact report and month-wise KM register'],
+    custInfo: ['Customer Accounts', 'Customer Information', 'Row entry, clearing report & payment clearance record'],
     people: ['Directory', 'People Register', 'Employees · Loaders · Customers · Relations'],
     userManagement: ['Admin', 'User Management', 'Create users and manage permissions'],
   };
@@ -605,6 +618,7 @@ function Dashboard({ people, advances, freights, visits, expenses, setView, user
     </>
   );
 }
+
 /* ============ ADVANCE ENTRY ============ */
 function EntryForm({ people, onSave, user }) {
   const [date, setDate] = useState(today());
@@ -616,7 +630,6 @@ function EntryForm({ people, onSave, user }) {
   const [saving, setSaving] = useState(false);
   const [nextEdNo, setNextEdNo] = useState(null);
   const staff = people.filter(p => p.type === 'Employee' || p.type === 'Loader');
-  const others = people.filter(p => p.type === 'Customer' || p.type === 'Relation');
   useEffect(() => {
     async function fetchNextEd() {
       const { data, error } = await supabase.from('advances').select('ed_no').order('id', { ascending: false }).limit(1);
@@ -658,7 +671,7 @@ function EntryForm({ people, onSave, user }) {
         {err && <div className="err">{err}</div>}
         <div className="form-grid">
           <div className="field"><label>Date</label><input type="date" value={date} onChange={e => setDate(e.target.value)} required /></div>
-            <div className="field"><label>Employee / Loader</label>
+          <div className="field"><label>Employee / Loader</label>
             <SearchSelect options={staff} value={pid} onChange={setPid} placeholder="Type to search employee or loader…" />
           </div>
           <div className="field"><label>Amount (Rs)</label>
@@ -769,7 +782,7 @@ function Report({ advances, people, onDelete, onUpdate, user, onPrint, onPrintCa
     mode: a => a.mode, purpose: a => a.purpose || '', amount: a => Number(a.amount || 0)
   });
   const total = list.reduce((s, a) => s + Number(a.amount), 0);
-   const exportCSV = () => {
+  const exportCSV = () => {
     const esc = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
     const rows = [['Employee', 'ID', 'Date', 'REF', 'Amount (Rs)'],
       ...sorted.map(a => {
@@ -817,12 +830,11 @@ function Report({ advances, people, onDelete, onUpdate, user, onPrint, onPrintCa
                 <td style={{ color: 'var(--muted)' }}>{a.purpose || '—'}</td>
                 <td className="money" style={{ textAlign: 'right' }}>{fmt(a.amount)}</td>
                 <td className="no-print" style={{ whiteSpace: 'nowrap' }}>
-                      <button className="icon-btn edit" title="Receipt Print" onClick={() => onPrint(a)}>{I.print}</button>
-                      <button className="icon-btn edit" title="Card Print" onClick={() => onPrintCard(a)}>{I.printCard}</button>
-                      {canEdit(user, 'advance') && <button className="icon-btn edit" title="Edit" onClick={() => setEditing(a)}>{I.edit}</button>}
-                      {canDelete(user, 'advance') && <button className="icon-btn" title="Delete" onClick={async () => { if (window.confirm('Delete ' + a.ed_no + '?')) { const { error } = await supabase.from('advances').delete().eq('id', a.id); if (error) alert('Delete failed: ' + error.message); else onDelete(a.id); } }}>{I.trash}</button>}
-                    </td>
-                </tr>);
+                  <button className="icon-btn edit" title="Receipt Print" onClick={() => onPrint(a)}>{I.print}</button>
+                  <button className="icon-btn edit" title="Card Print" onClick={() => onPrintCard(a)}>{I.printCard}</button>
+                  {canEdit(user, 'advance') && <button className="icon-btn edit" title="Edit" onClick={() => setEditing(a)}>{I.edit}</button>}
+                  {canDelete(user, 'advance') && <button className="icon-btn" title="Delete" onClick={async () => { if (window.confirm('Delete ' + a.ed_no + '?')) { const { error } = await supabase.from('advances').delete().eq('id', a.id); if (error) alert('Delete failed: ' + error.message); else onDelete(a.id); } }}>{I.trash}</button>}
+                </td></tr>);
             })}</tbody>
             <tfoot><tr><td colSpan="6">TOTAL ADVANCE</td><td className="money" style={{ textAlign: 'right' }}>{fmt(total)}</td><td className="no-print"></td></tr></tfoot>
           </table></div>}
@@ -830,6 +842,7 @@ function Report({ advances, people, onDelete, onUpdate, user, onPrint, onPrintCa
     </div>
   );
 }
+
 function CardVoucherOverlay({ rec, people, onClose }) {
   const person = people.find(p => p.id === rec.person_id);
   useEffect(() => { const t = setTimeout(() => window.print(), 500); return () => clearTimeout(t); }, []);
@@ -859,6 +872,7 @@ function CardVoucherOverlay({ rec, people, onClose }) {
     document.body
   );
 }
+
 /* ============ EMPLOYEE MONTHLY ============ */
 function EmpMonthly({ people, advances, user }) {
   const staff = people.filter(p => p.type === 'Employee' || p.type === 'Loader');
@@ -896,18 +910,17 @@ function EmpMonthly({ people, advances, user }) {
   );
 }
 
+/* ============ SEARCH SELECT ============ */
 function SearchSelect({ options, value, onChange, placeholder, allowFreeText }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [pos, setPos] = useState({ top: 0, left: 0, width: 0 });
-  const inputRef = useState(null);
   const ref = useMemo(() => ({ current: null }), []);
   const selected = options.find(o => String(o.id) === String(value));
   const filtered = options.filter(o => !q || (o.name + ' ' + (o.role || '') + ' ' + (o.type || '')).toLowerCase().includes(q.toLowerCase()));
   const pick = (o) => { onChange(String(o.id)); setQ(''); setOpen(false); };
   const clear = () => { onChange(''); setQ(''); };
   const applyFreeText = () => { if (q.trim()) { onChange(q.trim()); setQ(''); setOpen(false); } };
-
   const openDropdown = () => {
     if (ref.current) {
       const rect = ref.current.getBoundingClientRect();
@@ -915,7 +928,6 @@ function SearchSelect({ options, value, onChange, placeholder, allowFreeText }) 
     }
     setOpen(true);
   };
-
   return (
     <div className="search-select" ref={ref} style={{ position: 'relative' }}>
       <div className="search-select-input" onClick={openDropdown}>
@@ -1019,8 +1031,8 @@ function FreightEntry({ people, freights, onSave, onUpdate, onDelete, user }) {
         {loaders.length === 0 && <div className="err">No loaders in register yet — add one under People Register.</div>}
         <div className="field"><label>Loader</label>
           <SearchSelect options={loaders} value={loaderId} onChange={setLoaderId} placeholder="Type to search loader…" />
-        </div>       
-       <div className="form-grid">
+        </div>
+        <div className="form-grid">
           <div className="field"><label>Gate Pass No</label><input value={gp} onChange={e => setGp(e.target.value)} placeholder="e.g. GP-1060" /></div>
           <div className="field"><label>Date</label><input type="date" value={date} onChange={e => setDate(e.target.value)} /></div>
           <div className="field"><label>Freight Amount (Rs)</label><input type="number" min="1" value={amount} onChange={e => setAmount(e.target.value)} placeholder="e.g. 7500" /></div>
@@ -1336,18 +1348,19 @@ function VisitRowsEditor({ lines, setLines, customers }) {
   const addLine = () => setLines(ls => [...ls, blankLine()]);
   const rmLine = id => setLines(ls => ls.length > 1 ? ls.filter(l => l.id !== id) : ls);
   return (<>
-     <label className="field-label-sec">Customer stops on this run</label>
+    <label className="field-label-sec">Customer stops on this run</label>
     {lines.map(l => {
       const matched = customers.find(c => c.name === l.customer);
       return (<div className="vrow" key={l.id}>
-      <SearchSelect options={customers} value={matched ? String(matched.id) : ''} onChange={v => { const c = customers.find(x => String(x.id) === v); if (c) setLine(l.id, 'customer', c.name); else setLine(l.id, 'customer', v); }} placeholder="Search customer…" allowFreeText={true} />     <select value={l.contact_type} onChange={e => setLine(l.id, 'contact_type', e.target.value)}><option>Visited</option><option>Phone Call</option></select>
-      <select value={String(l.success)} onChange={e => setLine(l.id, 'success', e.target.value === 'true')}><option value="true">Success</option><option value="false">Not Success</option></select>
-      <div className="time-pair"><input type="number" min="0" placeholder="Time" value={l.time_value} onChange={e => setLine(l.id, 'time_value', e.target.value)} />
-        <select value={l.time_unit} onChange={e => setLine(l.id, 'time_unit', e.target.value)}><option value="mins">mins</option><option value="hrs">hrs</option></select></div>
-      <select value={l.payment} onChange={e => setLine(l.id, 'payment', e.target.value)}><option value="Received">Payment Received</option><option value="Not Received">Payment Pending</option></select>
-      <input placeholder="Note" value={l.note} onChange={e => setLine(l.id, 'note', e.target.value)} />
-            <button type="button" className="icon-btn" onClick={() => rmLine(l.id)} title="Remove row">{I.trash}</button>
-    </div>);
+        <SearchSelect options={customers} value={matched ? String(matched.id) : ''} onChange={v => { const c = customers.find(x => String(x.id) === v); if (c) setLine(l.id, 'customer', c.name); else setLine(l.id, 'customer', v); }} placeholder="Search customer…" allowFreeText={true} />
+        <select value={l.contact_type} onChange={e => setLine(l.id, 'contact_type', e.target.value)}><option>Visited</option><option>Phone Call</option></select>
+        <select value={String(l.success)} onChange={e => setLine(l.id, 'success', e.target.value === 'true')}><option value="true">Success</option><option value="false">Not Success</option></select>
+        <div className="time-pair"><input type="number" min="0" placeholder="Time" value={l.time_value} onChange={e => setLine(l.id, 'time_value', e.target.value)} />
+          <select value={l.time_unit} onChange={e => setLine(l.id, 'time_unit', e.target.value)}><option value="mins">mins</option><option value="hrs">hrs</option></select></div>
+        <select value={l.payment} onChange={e => setLine(l.id, 'payment', e.target.value)}><option value="Received">Payment Received</option><option value="Not Received">Payment Pending</option></select>
+        <input placeholder="Note" value={l.note} onChange={e => setLine(l.id, 'note', e.target.value)} />
+        <button type="button" className="icon-btn" onClick={() => rmLine(l.id)} title="Remove row">{I.trash}</button>
+      </div>);
     })}
     <button type="button" className="btn ghost small" onClick={addLine}>{I.plus} Add Stop</button>
   </>);
@@ -1387,7 +1400,7 @@ function VisitEntry({ people, visits, onSave, onUpdate, onDelete, user }) {
     } catch (e2) { setErr(e2.message || 'Failed to save'); } finally { setSaving(false); }
   };
   return (
-        <div>
+    <div>
       <form className="card rise" style={{ padding: 24, marginBottom: 16 }} onSubmit={submit}>
         <div className="card-h" style={{ padding: '0 0 16px', marginBottom: 16 }}><h3>Daily Customer Visit Run</h3><span className="tag">KM run · stops</span></div>
         {err && <div className="err">{err}</div>}
@@ -1397,7 +1410,7 @@ function VisitEntry({ people, visits, onSave, onUpdate, onDelete, user }) {
         </div>
         <VisitRowsEditor lines={lines} setLines={setLines} customers={customers} />
         <div style={{ display: 'flex', gap: 10, marginTop: 12, flexWrap: 'wrap' }}><button className="btn primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save Visit Run'}</button></div>
-            </form>
+      </form>
       <div className="card rise">
         <div className="card-h"><h3>Recent Runs</h3><span className="tag">{filteredRuns.length} of {visits.length} runs</span></div>
         <div className="filters no-print" style={{ borderBottom: 'none', paddingBottom: 0 }}>
@@ -1471,20 +1484,17 @@ function VisitReports({ visits }) {
   const [toMonth, setToMonth] = useState(thisMonthKey());
   const [groupByDate, setGroupByDate] = useState(true);
   const [groupBySuccess, setGroupBySuccess] = useState(true);
-    const [searchQ, setSearchQ] = useState('');
+  const [searchQ, setSearchQ] = useState('');
   const { apply, Th, clear: clearSort } = useMultiSort();
-
   const dayRuns = useMemo(() => [...visits]
     .filter(v => v.visit_date >= fromDate && v.visit_date <= toDate)
     .sort((a, b) => a.visit_date.localeCompare(b.visit_date)), [visits, fromDate, toDate]);
-
-   const allStopsRaw = useMemo(() => dayRuns.flatMap(v => (v.visit_entries || []).map(x => ({ ...x, runDate: v.visit_date, runKm: v.bike_km }))), [dayRuns]);
+  const allStopsRaw = useMemo(() => dayRuns.flatMap(v => (v.visit_entries || []).map(x => ({ ...x, runDate: v.visit_date, runKm: v.bike_km }))), [dayRuns]);
   const allStops = useMemo(() => {
     if (!searchQ) return allStopsRaw;
     const q = searchQ.toLowerCase();
     return allStopsRaw.filter(x => (x.customer + ' ' + (x.note || '') + ' ' + x.contact_type + ' ' + x.payment).toLowerCase().includes(q));
   }, [allStopsRaw, searchQ]);
-
   const sortedStops = apply(allStops, {
     customer: x => x.customer,
     contact_type: x => x.contact_type,
@@ -1494,7 +1504,6 @@ function VisitReports({ visits }) {
     result: x => x.success ? 0 : 1,
     date: x => x.runDate
   });
-
   const groupedStops = useMemo(() => {
     if (!groupByDate && !groupBySuccess) return [{ label: null, items: sortedStops, isHeader: false, indent: false }];
     let buckets = [{ key: '__all__', items: sortedStops }];
@@ -1525,13 +1534,11 @@ function VisitReports({ visits }) {
     });
     return result;
   }, [sortedStops, groupByDate, groupBySuccess]);
-
   const dKm = dayRuns.reduce((s, v) => s + Number(v.bike_km || 0), 0);
   const dVisited = allStops.filter(x => x.contact_type === 'Visited');
   const dCalls = allStops.filter(x => x.contact_type === 'Phone Call');
   const dSuccess = allStops.filter(x => x.success);
   const dPaid = allStops.filter(x => x.payment === 'Received');
-
   const monthRuns = useMemo(() => [...visits]
     .filter(v => v.visit_date && v.visit_date.slice(0, 7) >= fromMonth && v.visit_date.slice(0, 7) <= toMonth)
     .sort((a, b) => a.visit_date.localeCompare(b.visit_date)), [visits, fromMonth, toMonth]);
@@ -1546,14 +1553,12 @@ function VisitReports({ visits }) {
   const mVisitedCount = dayKeys.reduce((s, k) => s + byDay[k].visited.length, 0);
   const mTotalStops = dayKeys.reduce((s, k) => s + byDay[k].stops, 0);
   const mTotalPaid = dayKeys.reduce((s, k) => s + byDay[k].paid, 0);
-
   const setThisMonth = () => { setFromMonth(thisMonthKey()); setToMonth(thisMonthKey()); setFromDate(today().slice(0, 8) + '01'); setToDate(today()); };
   const setLastMonth = () => { const d = new Date(); const p = new Date(d.getFullYear(), d.getMonth() - 1, 1); const k = p.getFullYear() + '-' + String(p.getMonth() + 1).padStart(2, '0'); const lastDay = new Date(d.getFullYear(), d.getMonth(), 0).toISOString().slice(0, 10); setFromMonth(k); setToMonth(k); setFromDate(k + '-01'); setToDate(lastDay); };
   const setAllTime = () => { setFromMonth('2020-01'); setToMonth('2099-12'); setFromDate('2020-01-01'); setToDate('2099-12-31'); };
   const periodLabel = fromDate === toDate ? fmtDate(fromDate) : fmtDate(fromDate) + ' → ' + fmtDate(toDate);
   const monthPeriodLabel = fromMonth === toMonth ? monthLabel(fromMonth) : monthLabel(fromMonth) + ' → ' + monthLabel(toMonth);
   const fmtTime = x => (x.time_value || '—') + ' ' + (x.time_unit === 'hrs' ? 'hr' : 'min');
-
   const renderGroup = (group, gi) => {
     const headerColor = group.isHeader ? 'var(--ink)' : group.label && group.label.includes('✓') ? 'var(--teal)' : group.label && group.label.includes('✗') ? 'var(--coral)' : 'var(--ink)';
     const headerBg = group.isHeader ? '#F4F8F3' : 'transparent';
@@ -1563,7 +1568,6 @@ function VisitReports({ visits }) {
     const subtotalLabel = group.label ? group.label.replace(/^[^\w]*/, '') : '';
     const totalMin = group.items.reduce((s, x) => s + (Number(x.time_value) || 0) * (x.time_unit === 'hrs' ? 60 : 1), 0);
     const totalPaid = group.items.filter(x => x.payment === 'Received').length;
-
     return (
       <div key={gi}>
         {group.label && (
@@ -1611,18 +1615,16 @@ function VisitReports({ visits }) {
       </div>
     );
   };
-
   return (
     <div className="card rise">
       <div className="tabs no-print">
         <button className={'tab' + (tab === 'daily' ? ' active' : '')} onClick={() => setTab('daily')}>Daily Visit Report</button>
         <button className={'tab' + (tab === 'monthly' ? ' active' : '')} onClick={() => setTab('monthly')}>Monthly Bike Run (KM)</button>
       </div>
-
       {tab === 'daily' && (
         <>
           <PrintHead title="Daily Customer Visit Report" meta={`${periodLabel} · ${dKm} km · ${allStops.length} stops`} />
-                    <div className="filters no-print">
+          <div className="filters no-print">
             <div className="search-box" style={{ flex: '1 1 280px' }}>{I.search}<input placeholder="Search customer, note…" value={searchQ} onChange={e => setSearchQ(e.target.value)} /></div>
             <div className="field" style={{ margin: 0, minWidth: 140 }}><label style={{ fontSize: 9.5 }}>From Date</label><input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} /></div>
             <div className="field" style={{ margin: 0, minWidth: 140 }}><label style={{ fontSize: 9.5 }}>To Date</label><input type="date" value={toDate} onChange={e => setToDate(e.target.value)} /></div>
@@ -1668,7 +1670,6 @@ function VisitReports({ visits }) {
           )}
         </>
       )}
-
       {tab === 'monthly' && (
         <>
           <PrintHead title="Monthly Bike Run Report" meta={`${monthPeriodLabel} · Total Run ${mKm} km · ${mVisitedCount} customers visited`} />
@@ -1717,6 +1718,7 @@ function VisitReports({ visits }) {
     </div>
   );
 }
+
 /* ============ PEOPLE REGISTER ============ */
 function People({ people, onAdd, onDelete, onUpdate, user }) {
   const [tab, setTab] = useState('All');
@@ -1805,35 +1807,288 @@ function EditPersonForm({ rec, types, onSave, onClose }) {
   );
 }
 
+/* ============ CUSTOMER INFORMATION ============ */
+const ciFmtSD = iso => { if (!iso) return '—'; const d = new Date(iso + 'T00:00'); return d.toLocaleDateString('en-GB', { month: 'short' }) + '-' + String(d.getDate()).padStart(2, '0'); };
+const ciFmtDT = iso => { if (!iso) return '—'; const d = new Date(iso); return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); };
+const ciDaysLeft = due => Math.round((new Date(due + 'T00:00') - new Date(today() + 'T00:00')) / 86400000);
+const ciDueColor = due => { const l = ciDaysLeft(due); return l <= 3 ? 'red' : l <= 7 ? 'yellow' : 'green'; };
+
+function CustomerInfoPage({ infos, people, user, onSaveRows, onClear, onReverse, onUpdate, onDelete }) {
+  const [tab, setTab] = useState('entry');
+  const [editing, setEditing] = useState(null);
+  const open = infos.filter(x => !x.cleared);
+  const cleared = infos.filter(x => x.cleared);
+  return (
+    <div className="card rise">
+      <div className="tabs no-print">
+        <button className={'tab' + (tab === 'entry' ? ' active' : '')} onClick={() => setTab('entry')}>Entry Form</button>
+        <button className={'tab' + (tab === 'clearing' ? ' active' : '')} onClick={() => setTab('clearing')}>Clearing Report ({open.length})</button>
+        <button className={'tab' + (tab === 'record' ? ' active' : '')} onClick={() => setTab('record')}>Clearance Record ({cleared.length})</button>
+      </div>
+      {tab === 'entry' && <CiEntry people={people} user={user} mainSave={onSaveRows} />}
+      {tab === 'clearing' && <CiClearing infos={open} user={user} onClear={onClear} onEdit={setEditing} onDelete={onDelete} />}
+      {tab === 'record' && <CiRecord infos={cleared} user={user} onReverse={onReverse} onEdit={setEditing} onDelete={onDelete} />}
+      {editing && <Modal title={'Edit Entry · ' + editing.customer_name} onClose={() => setEditing(null)}>
+        <EditCiForm rec={editing} people={people} onSave={onUpdate} onDelete={onDelete} onClose={() => setEditing(null)} />
+      </Modal>}
+    </div>
+  );
+}
+
+function EditCiForm({ rec, people, onSave, onDelete, onClose }) {
+  const [f, setF] = useState({ customer_name: rec.customer_name, status: rec.status || '', entry_date: rec.entry_date, due_date: rec.due_date });
+  const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
+  const customers = people.filter(p => p.type === 'Customer' || p.type === 'Relation');
+  const set = (k, v) => setF(x => ({ ...x, [k]: v }));
+  const submit = async e => {
+    e.preventDefault();
+    if (!f.customer_name.trim()) return setErr('Customer name is required.');
+    if (!f.entry_date || !f.due_date) return setErr('Entry Date and Due Date are both required.');
+    setSaving(true);
+    try {
+      const payload = { customer_name: f.customer_name.trim(), status: f.status.trim(), entry_date: f.entry_date, due_date: f.due_date };
+      const { error } = await supabase.from('customer_infos').update(payload).eq('id', rec.id);
+      if (error) throw error;
+      onSave({ ...rec, ...payload }); onClose();
+    } catch (e2) { setErr(e2.message || 'Failed to update'); setSaving(false); }
+  };
+  return (
+    <form onSubmit={submit}>
+      {err && <div className="err">{err}</div>}
+      <div className="field"><label>Customer</label>
+        <SearchSelect options={customers} value={(() => { const m = customers.find(c => c.name === f.customer_name); return m ? String(m.id) : ''; })()} onChange={v => { const c = customers.find(x => String(x.id) === v); set('customer_name', c ? c.name : v); }} placeholder="Search customer…" allowFreeText={true} />
+      </div>
+      <div className="field"><label>Status / Note</label><input value={f.status} onChange={e => set('status', e.target.value)} /></div>
+      <div className="form-grid">
+        <div className="field"><label>Entry Date</label><input type="date" value={f.entry_date} onChange={e => set('entry_date', e.target.value)} /></div>
+        <div className="field"><label>Due Date</label><input type="date" value={f.due_date} onChange={e => set('due_date', e.target.value)} /></div>
+      </div>
+      <div style={{ display: 'flex', gap: 10 }}>
+        <button className="btn primary" type="submit" disabled={saving}>{saving ? 'Updating…' : 'Update Entry'}</button>
+        <button className="btn ghost" type="button" onClick={onClose}>Cancel</button>
+        <button className="btn ghost" type="button" style={{ marginLeft: 'auto', color: 'var(--coral)', borderColor: '#F0C9C5' }} onClick={() => { onDelete(rec); onClose(); }}>{I.trash} Delete Entry</button>
+      </div>
+    </form>
+  );
+}
+
+function CiEntry({ people, user, mainSave }) {
+  const [rows, setRows] = useState([{ id: uid(), customer: '', status: '', entry_date: today(), due_date: '' }]);
+  const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
+  const customers = people.filter(p => p.type === 'Customer' || p.type === 'Relation');
+  const setRow = (id, k, v) => setRows(rs => rs.map(r => r.id === id ? { ...r, [k]: v } : r));
+  const addRow = () => setRows(rs => [...rs, { id: uid(), customer: '', status: '', entry_date: today(), due_date: '' }]);
+  const rmRow = id => setRows(rs => rs.length > 1 ? rs.filter(r => r.id !== id) : rs);
+  const submit = async e => {
+    e.preventDefault();
+    const filled = rows.filter(r => r.customer.trim());
+    if (!filled.length) return setErr('Add at least one customer row.');
+    if (filled.some(r => !r.entry_date)) return setErr('Every filled row needs an Entry Date.');
+    if (filled.some(r => !r.due_date)) return setErr('Every filled row needs a Due Date.');
+    setErr(''); setSaving(true);
+    try {
+      const payload = filled.map(r => ({ entry_date: r.entry_date, customer_name: r.customer.trim(), status: r.status.trim(), due_date: r.due_date, cleared: false }));
+      const { data, error } = await supabase.from('customer_infos').insert(payload).select();
+      if (error) throw error;
+      mainSave(data);
+      setRows([{ id: uid(), customer: '', status: '', entry_date: today(), due_date: '' }]);
+    } catch (e2) { setErr(e2.message); } finally { setSaving(false); }
+  };
+  return (
+    <form style={{ padding: 24 }} onSubmit={submit}>
+      {err && <div className="err">{err}</div>}
+      <label className="field-label-sec">Customer rows — Entry Date & Due Date per row</label>
+      <div className="ci-head"><span>Customer Name</span><span>Status / Note</span><span>Entry Date</span><span>Due Date</span><span></span></div>
+      {rows.map(r => {
+        const matched = customers.find(c => c.name === r.customer);
+        return (
+          <div className="ci-row" key={r.id}>
+            <SearchSelect options={customers} value={matched ? String(matched.id) : ''} onChange={v => { const c = customers.find(x => String(x.id) === v); setRow(r.id, 'customer', c ? c.name : v); }} placeholder="Search customer…" allowFreeText={true} />
+            <input placeholder="Status / note…" value={r.status} onChange={e => setRow(r.id, 'status', e.target.value)} />
+            <input type="date" value={r.entry_date} onChange={e => setRow(r.id, 'entry_date', e.target.value)} />
+            <input type="date" value={r.due_date} onChange={e => setRow(r.id, 'due_date', e.target.value)} />
+            <button type="button" className="icon-btn" onClick={() => rmRow(r.id)} title="Remove row">{I.trash}</button>
+          </div>
+        );
+      })}
+      <div style={{ display: 'flex', gap: 10, marginTop: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+        <button type="button" className="btn ghost small" onClick={addRow}>{I.plus} Add Row</button>
+        {canEdit(user, 'custinfo') ? <button className="btn primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save All Rows'}</button> : <div className="err" style={{ margin: 0 }}>You have view-only access for customer info.</div>}
+      </div>
+    </form>
+  );
+}
+
+function CiClearing({ infos, user, onClear, onEdit, onDelete }) {
+  const [q, setQ] = useState('');
+  const [cust, setCust] = useState('');
+  const [stat, setStat] = useState('');
+  const [mon, setMon] = useState('');
+  const [win, setWin] = useState('');
+  const { apply, Th, clear } = useMultiSort();
+  const base = useMemo(() => [...infos].sort((a, b) => String(a.entry_date).localeCompare(String(b.entry_date)) || (a.id - b.id)), [infos]);
+  const list = base
+    .filter(x => !q || (x.customer_name + ' ' + (x.status || '') + ' ' + x.entry_date + ' ' + x.due_date).toLowerCase().includes(q.toLowerCase()))
+    .filter(x => !cust || x.customer_name === cust)
+    .filter(x => !stat || (x.status || '') === stat)
+    .filter(x => !mon || (x.entry_date || '').slice(0, 7) === mon)
+    .filter(x => !win || ciDueColor(x.due_date) === win);
+  const sorted = apply(list, {
+    entry_date: x => x.entry_date,
+    customer: x => x.customer_name,
+    status: x => x.status || '',
+    due_date: x => x.due_date,
+    left: x => ciDaysLeft(x.due_date)
+  });
+  const custs = [...new Set(infos.map(x => x.customer_name))].sort();
+  const stats = [...new Set(infos.map(x => x.status || '').filter(Boolean))].sort();
+  const months = [...new Set(infos.map(x => (x.entry_date || '').slice(0, 7)))].filter(Boolean).sort().reverse();
+  const nRed = infos.filter(x => ciDueColor(x.due_date) === 'red').length;
+  const nYel = infos.filter(x => ciDueColor(x.due_date) === 'yellow').length;
+  const nGre = infos.filter(x => ciDueColor(x.due_date) === 'green').length;
+  return (<>
+    <PrintHead title="Payment Clearing Report" meta={list.length + ' open entries · ' + nRed + ' urgent · ' + nYel + ' soon · ' + nGre + ' relaxed'} />
+    <div className="filters no-print">
+      <div className="search-box" style={{ flex: '1 1 240px' }}>{I.search}<input placeholder="Search customer, status, date…" value={q} onChange={e => setQ(e.target.value)} /></div>
+      <select value={cust} onChange={e => setCust(e.target.value)}><option value="">All customers</option>{custs.map(c => <option key={c}>{c}</option>)}</select>
+      <select value={stat} onChange={e => setStat(e.target.value)}><option value="">All statuses</option>{stats.map(s => <option key={s}>{s}</option>)}</select>
+      <select value={mon} onChange={e => setMon(e.target.value)}><option value="">All entry months</option>{months.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}</select>
+      <select value={win} onChange={e => setWin(e.target.value)}><option value="">All due windows</option><option value="red">Red · ≤3 days</option><option value="yellow">Yellow · 4–7 days</option><option value="green">Green · 8+ days</option></select>
+      {(q || cust || stat || mon || win) && <button className="chip" onClick={() => { setQ(''); setCust(''); setStat(''); setMon(''); setWin(''); }}>Clear</button>}
+      <button className="btn primary small" style={{ marginLeft: 'auto' }} onClick={() => window.print()}>{I.print} Print</button>
+    </div>
+    <div className="sumbar">
+      <div className="sumbox hot"><div className="k">Open Entries</div><div className="v">{infos.length}</div></div>
+      <div className="sumbox" style={{ borderLeft: '4px solid var(--coral)' }}><div className="k">Red · ≤3 days</div><div className="v">{nRed}</div></div>
+      <div className="sumbox" style={{ borderLeft: '4px solid #E8B33C' }}><div className="k">Yellow · 4–7</div><div className="v">{nYel}</div></div>
+      <div className="sumbox" style={{ borderLeft: '4px solid var(--teal)' }}><div className="k">Green · 8+</div><div className="v">{nGre}</div></div>
+    </div>
+    {sorted.length === 0 ? <div className="empty"><div className="big">✅</div>No open entries — everything is cleared.</div> : (
+      <div className="tbl-wrap"><table>
+        <thead><tr>
+          <Th k="entry_date">Entry Date</Th>
+          <Th k="customer">Customer</Th>
+          <Th k="status">Status / Note</Th>
+          <Th k="due_date">Due Date</Th>
+          <Th k="left">Days Left</Th>
+          <th className="no-print" style={{ textAlign: 'right' }}>Action</th>
+        </tr></thead>
+        <tbody>{sorted.map((x, i) => {
+          const col = ciDueColor(x.due_date);
+          const left = ciDaysLeft(x.due_date);
+          return (
+            <tr key={x.id} className={'row-' + col} style={{ animationDelay: Math.min(i * 25, 300) + 'ms' }}>
+              <td className="mono" style={{ fontSize: 12.5 }}>{ciFmtSD(x.entry_date)}</td>
+              <td style={{ fontWeight: 600 }}>{x.customer_name}</td>
+              <td style={{ color: 'var(--muted)' }}>{x.status || '—'}</td>
+              <td className="mono" style={{ fontSize: 12.5, fontWeight: 700 }}>{ciFmtSD(x.due_date)}</td>
+              <td><span className={'due-pill ' + col}>{left === 0 ? 'TODAY' : left + 'd left'}</span></td>
+              <td className="no-print" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                {canEdit(user, 'custinfo') && <button className="icon-btn edit" title="Edit entry" onClick={() => onEdit(x)}>{I.edit}</button>}
+                {canDelete(user, 'custinfo') && <button className="icon-btn" title="Delete entry" onClick={() => onDelete(x)}>{I.trash}</button>}
+                {canEdit(user, 'custinfo') && <button className="btn primary small" onClick={() => onClear(x)}>✓ Payment Cleared</button>}
+              </td>
+            </tr>
+          );
+        })}</tbody>
+      </table></div>
+    )}
+    <div className="filters no-print" style={{ borderTop: 'none' }}>
+      <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>Row colors: red = due within 3 days · yellow = 4–7 days · green = 8+ days. Uncleared due dates auto-roll to the next day after 12:00 AM.</span>
+      <button className="chip" onClick={clear}>Clear Sorting</button>
+    </div>
+  </>);
+}
+
+function CiRecord({ infos, user, onReverse, onEdit, onDelete }) {
+  const [q, setQ] = useState('');
+  const [cust, setCust] = useState('');
+  const [mon, setMon] = useState('');
+  const { apply, Th, clear } = useMultiSort();
+  const base = useMemo(() => [...infos].sort((a, b) => String(b.cleared_at || '').localeCompare(String(a.cleared_at || ''))), [infos]);
+  const list = base
+    .filter(x => !q || (x.customer_name + ' ' + (x.status || '')).toLowerCase().includes(q.toLowerCase()))
+    .filter(x => !cust || x.customer_name === cust)
+    .filter(x => !mon || (x.cleared_at || '').slice(0, 7) === mon);
+  const sorted = apply(list, {
+    cleared_at: x => x.cleared_at || '',
+    entry_date: x => x.entry_date,
+    customer: x => x.customer_name,
+    status: x => x.status || '',
+    due_date: x => x.due_date
+  });
+  const custs = [...new Set(infos.map(x => x.customer_name))].sort();
+  const months = [...new Set(infos.map(x => (x.cleared_at || '').slice(0, 7)))].filter(Boolean).sort().reverse();
+  return (<>
+    <PrintHead title="Payment Clearance Record" meta={list.length + ' cleared entries'} />
+    <div className="filters no-print">
+      <div className="search-box" style={{ flex: '1 1 240px' }}>{I.search}<input placeholder="Search customer, status…" value={q} onChange={e => setQ(e.target.value)} /></div>
+      <select value={cust} onChange={e => setCust(e.target.value)}><option value="">All customers</option>{custs.map(c => <option key={c}>{c}</option>)}</select>
+      <select value={mon} onChange={e => setMon(e.target.value)}><option value="">All cleared months</option>{months.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}</select>
+      {(q || cust || mon) && <button className="chip" onClick={() => { setQ(''); setCust(''); setMon(''); }}>Clear</button>}
+      <button className="btn primary small" style={{ marginLeft: 'auto' }} onClick={() => window.print()}>{I.print} Print</button>
+    </div>
+    <div className="sumbar">
+      <div className="sumbox hot"><div className="k">Total Cleared</div><div className="v">{infos.length}</div></div>
+      <div className="sumbox"><div className="k">This Month</div><div className="v">{infos.filter(x => (x.cleared_at || '').slice(0, 7) === thisMonthKey()).length}</div></div>
+    </div>
+    {sorted.length === 0 ? <div className="empty"><div className="big">🗂</div>No cleared payments yet.</div> : (
+      <div className="tbl-wrap"><table>
+        <thead><tr>
+          <Th k="cleared_at">Cleared On</Th>
+          <Th k="entry_date">Entry Date</Th>
+          <Th k="customer">Customer</Th>
+          <Th k="status">Status / Note</Th>
+          <Th k="due_date">Due Date</Th>
+          <th className="no-print" style={{ textAlign: 'right' }}>Action</th>
+        </tr></thead>
+        <tbody>{sorted.map((x, i) => (
+          <tr key={x.id} style={{ animationDelay: Math.min(i * 25, 300) + 'ms' }}>
+            <td className="mono" style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--teal)' }}>{ciFmtDT(x.cleared_at)}</td>
+            <td className="mono" style={{ fontSize: 12.5 }}>{ciFmtSD(x.entry_date)}</td>
+            <td style={{ fontWeight: 600 }}>{x.customer_name}</td>
+            <td style={{ color: 'var(--muted)' }}>{x.status || '—'}</td>
+            <td className="mono" style={{ fontSize: 12.5 }}>{ciFmtSD(x.due_date)}</td>
+            <td className="no-print" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+              {canEdit(user, 'custinfo') && <button className="icon-btn edit" title="Edit entry" onClick={() => onEdit(x)}>{I.edit}</button>}
+              {canDelete(user, 'custinfo') && <button className="icon-btn" title="Delete entry" onClick={() => onDelete(x)}>{I.trash}</button>}
+              {canEdit(user, 'custinfo') && <button className="btn ghost small" onClick={() => onReverse(x)}>↩ Reverse</button>}
+            </td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+    )}
+    <div className="filters no-print" style={{ borderTop: 'none' }}><button className="chip" onClick={clear}>Clear Sorting</button></div>
+  </>);
+}
+
 /* ============ ROOT APP ============ */
 export default function App() {
   const [user, setUser] = useState(null);
-  const [data, setData] = useState({ people: [], advances: [], freights: [], visits: [], expenses: [], categories: [] });
+  const [data, setData] = useState({ people: [], advances: [], freights: [], visits: [], expenses: [], categories: [], infos: [] });
   const [view, setView] = useState('dashboard');
   const [toast, setToast] = useState(null);
   const [loading, setLoading] = useState(true);
   const [printRec, setPrintRec] = useState(null);
   const [printCard, setPrintCard] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
-    useEffect(() => {
-    /* Check sessionStorage first (survives reload, dies on new tab) */
+  useEffect(() => {
     const saved = sessionStorage.getItem('abbasi_user');
     if (saved) {
       try {
         const u = JSON.parse(saved);
         setUser(u);
         setLoading(false);
-        /* Verify session still valid in background */
         supabase.auth.getSession().then(({ data: { session } }) => {
           if (!session?.user) { sessionStorage.removeItem('abbasi_user'); setUser(null); }
         });
         return;
       } catch (e) { sessionStorage.removeItem('abbasi_user'); }
     }
-    /* No saved session — fresh tab, force logout */
     supabase.auth.signOut().then(() => setLoading(false));
   }, []);
-
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (event === 'SIGNED_IN' && session?.user) {
@@ -1854,10 +2109,29 @@ export default function App() {
     });
     return () => subscription.unsubscribe();
   }, []);
-  useEffect(() => { if (user) fetchAll().then(setData); }, [user]);
+  const rollDueDates = async list => {
+    const t = today();
+    const overdue = (list || []).filter(x => !x.cleared && x.due_date && x.due_date < t);
+    if (!overdue.length) return list;
+    await supabase.from('customer_infos').update({ due_date: t }).in('id', overdue.map(x => x.id));
+    return list.map(x => overdue.some(o => o.id === x.id) ? { ...x, due_date: t } : x);
+  };
+  useEffect(() => { if (user) fetchAll().then(async d => { d.infos = await rollDueDates(d.infos); setData(d); }); }, [user]);
+  useEffect(() => {
+    const t = setInterval(() => {
+      setData(d => {
+        const tt = today();
+        const overdue = (d.infos || []).filter(x => !x.cleared && x.due_date && x.due_date < tt);
+        if (!overdue.length) return d;
+        supabase.from('customer_infos').update({ due_date: tt }).in('id', overdue.map(x => x.id));
+        return { ...d, infos: d.infos.map(x => overdue.some(o => o.id === x.id) ? { ...x, due_date: tt } : x) };
+      });
+    }, 60000);
+    return () => clearInterval(t);
+  }, []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3400); return () => clearTimeout(t); }, [toast]);
   const notify = (msg, type = 'ok') => setToast({ msg, type, id: uid() });
-    const handleLogout = async () => {
+  const handleLogout = async () => {
     sessionStorage.removeItem('abbasi_user');
     await supabase.auth.signOut();
     setUser(null);
@@ -1881,9 +2155,31 @@ export default function App() {
   const delExpense = id => { setData(d => ({ ...d, expenses: d.expenses.filter(r => r.id !== id) })); notify('Expense deleted', 'warn'); };
   const addCategory = c => { setData(d => ({ ...d, categories: [...d.categories, c] })); notify('Expense type "' + c.name + '" added'); };
   const delCategory = id => { setData(d => ({ ...d, categories: d.categories.filter(c => c.id !== id) })); notify('Expense type deleted', 'warn'); };
+  const addInfos = rows => { setData(d => ({ ...d, infos: [...d.infos, ...rows] })); notify(rows.length + ' customer row(s) saved'); };
+  const updateInfo = rec => { setData(d => ({ ...d, infos: d.infos.map(r => r.id === rec.id ? rec : r) })); notify('Entry updated'); };
+  const deleteInfo = async x => {
+    if (!window.confirm('Delete entry for ' + x.customer_name + '? This cannot be undone.')) return;
+    const { error } = await supabase.from('customer_infos').delete().eq('id', x.id);
+    if (error) { alert(error.message); return; }
+    setData(d => ({ ...d, infos: d.infos.filter(r => r.id !== x.id) }));
+    notify('Entry deleted', 'warn');
+  };
+  const clearInfo = async x => {
+    const now = new Date().toISOString();
+    const { error } = await supabase.from('customer_infos').update({ cleared: true, cleared_at: now }).eq('id', x.id);
+    if (error) { alert(error.message); return; }
+    setData(d => ({ ...d, infos: d.infos.map(r => r.id === x.id ? { ...r, cleared: true, cleared_at: now } : r) }));
+    notify('Payment cleared · ' + x.customer_name);
+  };
+  const reverseInfo = async x => {
+    const { error } = await supabase.from('customer_infos').update({ cleared: false, cleared_at: null }).eq('id', x.id);
+    if (error) { alert(error.message); return; }
+    setData(d => ({ ...d, infos: d.infos.map(r => r.id === x.id ? { ...r, cleared: false, cleared_at: null } : r) }));
+    notify('Clearance reversed · ' + x.customer_name, 'warn');
+  };
   return (
     <div className="app">
-      <Sidebar view={view} setView={setView} people={data.people} advances={data.advances} freights={data.freights} user={user} onLogout={handleLogout} open={menuOpen} onClose={() => setMenuOpen(false)} />
+      <Sidebar view={view} setView={setView} people={data.people} advances={data.advances} freights={data.freights} infos={data.infos} user={user} onLogout={handleLogout} open={menuOpen} onClose={() => setMenuOpen(false)} />
       <main className="main">
         <Topbar view={view} setView={setView} user={user} onMenu={() => setMenuOpen(true)} />
         {view === 'dashboard' && <Dashboard people={data.people} advances={data.advances} freights={data.freights} visits={data.visits} expenses={data.expenses} setView={setView} user={user} />}
@@ -1895,12 +2191,13 @@ export default function App() {
         {view === 'expense' && canView(user, 'expense') && <ExpensePage expenses={data.expenses} categories={data.categories} user={user} onSave={addExpense} onUpdate={updateExpense} onDelete={delExpense} onAddCategory={addCategory} onDeleteCategory={delCategory} />}
         {view === 'visit' && canView(user, 'visit') && <VisitEntry people={data.people} visits={data.visits} onSave={addVisit} onUpdate={updateVisit} onDelete={delVisit} user={user} />}
         {view === 'visitReports' && canView(user, 'visitReports') && <VisitReports visits={data.visits} />}
+        {view === 'custInfo' && canView(user, 'custInfo') && <CustomerInfoPage infos={data.infos} people={data.people} user={user} onSaveRows={addInfos} onClear={clearInfo} onReverse={reverseInfo} onUpdate={updateInfo} onDelete={deleteInfo} />}
         {view === 'people' && canView(user, 'people') && <People people={data.people} onAdd={addPerson} onDelete={delPerson} onUpdate={updatePerson} user={user} />}
         {view === 'userManagement' && <UserManagement user={user} />}
       </main>
       {toast && <div key={toast.id} className={'toast' + (toast.type === 'warn' ? ' warn' : '')}>✓ {toast.msg}</div>}
       {printRec && <VoucherOverlay rec={printRec} people={data.people} onClose={() => setPrintRec(null)} />}
-       {printCard && <CardVoucherOverlay rec={printCard} people={data.people} onClose={() => setPrintCard(null)} />}
+      {printCard && <CardVoucherOverlay rec={printCard} people={data.people} onClose={() => setPrintCard(null)} />}
     </div>
   );
 }
